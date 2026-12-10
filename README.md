@@ -1,109 +1,133 @@
-# New Nx Repository
+# nest-kafka
 
-<a alt="Nx logo" href="https://nx.dev" target="_blank" rel="noreferrer"><img src="https://raw.githubusercontent.com/nrwl/nx/master/images/nx-logo.png" width="45"></a>
+A NestJS + Kafka microservices playground, managed as an [Nx](https://nx.dev) monorepo. It demonstrates an HTTP API gateway that publishes events to Kafka, and a notification microservice that consumes those events.
 
-✨ Your new, shiny [Nx workspace](https://nx.dev) is ready ✨.
+## Architecture
 
-[Learn more about this workspace setup and its capabilities](https://nx.dev/docs/technologies/typescript/introduction?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects) or run `npx nx graph` to visually explore what was created. Now, let's get you up to speed!
+```
+┌──────────────┐        GET /api/create-user        ┌──────────────────┐
+│   Client     │ ─────────────────────────────────▶ │   api-gateway     │
+└──────────────┘                                    │  (HTTP, :3000)    │
+                                                    └────────┬─────────┘
+                                                             │ emit("user-created")
+                                                             ▼
+                                                    ┌──────────────────┐
+                                                    │   Kafka broker    │
+                                                    │    (:9092)        │
+                                                    └────────┬─────────┘
+                                                             │ @EventPattern("user-created")
+                                                             ▼
+                                                    ┌──────────────────┐
+                                                    │ notification-     │
+                                                    │ service           │
+                                                    └──────────────────┘
+```
 
-🚀 If you haven't connected to Nx Cloud yet, [complete your setup here](https://cloud.nx.app/get-started). Get faster builds with remote caching, distributed task execution, and self-healing CI. [See how your workspace can benefit](#nx-cloud).
+### Projects
 
-## Generate a library
+| Project | Type | Description |
+| --- | --- | --- |
+| `api-gateway` | NestJS HTTP app | Exposes `GET /api/create-user`, publishes a `user-created` event to Kafka. Runs on port `3000` (override with `PORT`). |
+| `notification-service` | NestJS microservice | Kafka consumer subscribed to the `user-created` event. Uses consumer group `notification-group`. |
+| `api-gateway-e2e` | E2E tests | End-to-end tests for the gateway. |
+| `notification-service-e2e` | E2E tests | End-to-end tests for the notification service. |
+
+## Current implementation
+
+- **api-gateway** (`api-gateway/src`)
+  - `app.module.ts` registers a `ClientKafka` named `KAFKA_SERVICE` with `clientId: api-gateway`, brokers `localhost:9092`, and consumer group `api-gateway-group`.
+  - `app.controller.ts` exposes `GET /api/create-user`, which emits the `user-created` event and responds with a success payload.
+- **notification-service** (`notification-service/src`)
+  - `main.ts` boots a Nest microservice over `Transport.KAFKA` (`clientId: notification-consumer`, consumer group `notification-group`, `fromBeginning: true`).
+  - `app.controller.ts` handles the `user-created` event with `@EventPattern` and logs the received payload.
+
+## Tech stack
+
+- [Nx](https://nx.dev) 24 monorepo tooling
+- [NestJS](https://nestjs.com) 12 (HTTP + microservices)
+- [KafkaJS](https://kafka.js.org) via `@nestjs/microservices`
+- Apache Kafka 3.9 (Docker)
+- Jest for unit/e2e tests
+
+## Prerequisites
+
+- Node.js (see `package.json` / `@types/node`; Node 20+ recommended)
+- npm (workspace uses `npm@11`)
+- Docker (for the Kafka broker)
+
+## Getting started
+
+### 1. Install dependencies
 
 ```sh
-npx nx g @nx/js:lib packages/pkg1 --publishable --importPath=@my-org/pkg1
+npm install
 ```
 
-## Run tasks
-
-To build the library use:
+### 2. Start Kafka
 
 ```sh
-npx nx run pkg1:build
+docker compose up -d
 ```
 
-To run any task with Nx use:
+This launches a single-node Kafka broker (KRaft mode) reachable at `localhost:9092`.
+
+### 3. Run the services
+
+Run each service in its own terminal:
 
 ```sh
-npx nx run <project-name>:<target>
+# Terminal 1 — HTTP API gateway (http://localhost:3000)
+npx nx serve api-gateway
+
+# Terminal 2 — Kafka notification consumer
+npx nx serve notification-service
 ```
 
-These targets are either [inferred automatically](https://nx.dev/docs/concepts/inferred-tasks?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects) or defined in the `project.json` or `package.json` files.
-
-[More about running tasks in the docs &raquo;](https://nx.dev/docs/features/run-tasks?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-
-## Versioning and releasing
-
-To version and release the library use
-
-```
-npx nx release
-```
-
-Pass `--dry-run` to see what would happen without actually releasing the library.
-
-[Learn more about Nx release &raquo;](https://nx.dev/docs/features/manage-releases?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-
-## Keep TypeScript project references up to date
-
-Nx automatically updates TypeScript [project references](https://www.typescriptlang.org/docs/handbook/project-references.html) in `tsconfig.json` files to ensure they remain accurate based on your project dependencies (`import` or `require` statements). This sync is automatically done when running tasks such as `build` or `typecheck`, which require updated references to function correctly.
-
-To manually trigger the process to sync the project graph dependencies information to the TypeScript project references, run the following command:
+Or run both at once:
 
 ```sh
-npx nx sync
+npx nx run-many -t serve -p api-gateway notification-service
 ```
 
-You can enforce that the TypeScript project references are always in the correct state when running in CI by adding a step to your CI job configuration that runs the following command:
+### 4. Trigger an event
 
 ```sh
-npx nx sync:check
+curl http://localhost:3000/api/create-user
 ```
 
-[Learn more about nx sync](https://nx.dev/reference/nx-commands#sync)
+The gateway publishes `user-created` to Kafka, and `notification-service` logs:
 
-## Nx Cloud
+```
+Event Received { id: 1, name: 'Santosh KUmar Sah', email: 'Ssah5803@gmail.com' }
+```
 
-Nx Cloud ensures a [fast and scalable CI](https://nx.dev/nx-cloud?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects) pipeline. It includes features such as:
-
-- [Remote caching](https://nx.dev/docs/features/ci-features/remote-cache?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-- [Task distribution across multiple machines](https://nx.dev/docs/features/ci-features/distribute-task-execution?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-- [Automated e2e test splitting](https://nx.dev/docs/features/ci-features/split-e2e-tasks?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-- [Task flakiness detection and rerunning](https://nx.dev/docs/features/ci-features/flaky-tasks?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
-
-### Set up CI (non-Github Actions CI)
-
-**Note:** This is only required if your CI provider is not GitHub Actions.
-
-Use the following command to configure a CI workflow for your workspace:
+## Common commands
 
 ```sh
-npx nx g ci-workflow
+npx nx serve api-gateway            # run gateway in watch mode
+npx nx serve notification-service   # run notification service
+npx nx build api-gateway            # production build
+npx nx build notification-service
+npx nx test api-gateway             # unit tests
+npx nx test notification-service
+npx nx run-many -t build            # build everything
+npx nx run-many -t test             # test everything
+npx nx graph                        # visualize the project graph
+npx nx affected -t lint test build  # only run tasks affected by changes
 ```
 
-[Learn more about Nx on CI](https://nx.dev/docs/features/ci-features?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
+## Configuration
 
-## Install Nx Console
+Service settings are currently hardcoded:
 
-Nx Console is an editor extension that enriches your developer experience. It lets you run tasks, generate code, and improves code autocompletion in your IDE. It is available for VSCode and IntelliJ.
+- **Kafka broker:** `localhost:9092` (see `api-gateway/src/app/app.module.ts` and `notification-service/src/main.ts`)
+- **Gateway port:** `process.env.PORT` or `3000`
+- **Global route prefix:** `api`
 
-[Install Nx Console &raquo;](https://nx.dev/docs/getting-started/editor-setup?utm_source=nx_project&utm_medium=readme&utm_campaign=nx_projects)
+To point at a different broker (e.g. a remote cluster), update the `brokers` array in both services or wire them to environment variables.
 
-## 🔗 Learn More
+## Stopping services
 
-- [Nx Documentation](https://nx.dev/docs)
-- [Crafting Your Workspace Tutorial](https://nx.dev/docs/getting-started/tutorials/crafting-your-workspace)
-- [Module Boundaries](https://nx.dev/docs/features/enforce-module-boundaries)
-- [Releasing Packages](https://nx.dev/docs/features/manage-releases)
-- [Nx Plugins](https://nx.dev/docs/concepts/nx-plugins)
-- [Nx Cloud](https://nx.dev/nx-cloud)
-
-## 💬 Community
-
-Join the Nx community:
-
-- [Discord](https://go.nx.dev/community)
-- [X (Twitter)](https://twitter.com/nxdevtools)
-- [LinkedIn](https://www.linkedin.com/company/nrwl)
-- [YouTube](https://www.youtube.com/@nxdevtools)
-- [Blog](https://nx.dev/blog)
+```sh
+docker compose down
+```
